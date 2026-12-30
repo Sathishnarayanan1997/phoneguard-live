@@ -166,7 +166,59 @@ if (!roomInput || !modeSelect) return;
         }
         syncUrlWithRoom(modeSelect.value, roomInput.value.trim());
       });
+// Lock ONE permanent 6-digit ID per browser (no auto-change)
+    function lockPermanentRoomId() {
+      const roomInput = document.getElementById("roomId");
+      const modeSelect = document.getElementById("mode");
+      if (!roomInput) return;
 
+      const params = new URLSearchParams(window.location.search);
+      const urlId = (params.get("id") || "").trim();
+
+      let fixedId = localStorage.getItem("pg_fixed_room_id");
+      if (urlId) {
+        fixedId = urlId;
+        localStorage.setItem("pg_fixed_room_id", fixedId);
+      } else if (!fixedId) {
+        fixedId = String(Math.floor(100000 + Math.random() * 900000));
+        localStorage.setItem("pg_fixed_room_id", fixedId);
+      }
+
+      roomInput.value = fixedId;
+
+      // Override Gen button so it doesn't randomly change the ID
+      const genBtn = Array.from(document.querySelectorAll("button")).find(
+        (b) => b.textContent.trim().toLowerCase() === "gen"
+      );
+      if (genBtn) {
+        genBtn.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          roomInput.value = localStorage.getItem("pg_fixed_room_id") || fixedId;
+        };
+      }
+
+      // Keep ID locked even if mode changes
+      if (modeSelect) {
+        modeSelect.addEventListener("change", () => {
+          roomInput.value = localStorage.getItem("pg_fixed_room_id") || fixedId;
+        });
+      }
+
+      // Watch for any script overwriting roomId.value
+      const observer = new MutationObserver(() => {
+        const saved = localStorage.getItem("pg_fixed_room_id");
+        if (saved && roomInput.value !== saved && document.activeElement !== roomInput) {
+          roomInput.value = saved;
+        }
+      });
+      observer.observe(roomInput, { attributes: true, attributeFilter: ["value"] });
+    }
+
+    window.addEventListener("load", () => {
+      lockPermanentRoomId();
+      setTimeout(lockPermanentRoomId, 300);
+    });
       roomInput.addEventListener("input", () => {
         const val = roomInput.value.trim();
         if (modeSelect.value === "viewer" && val) {
