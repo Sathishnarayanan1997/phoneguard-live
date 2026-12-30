@@ -110,7 +110,72 @@
     let facingMode = "environment";
     let unsubRoom = null, unsubCandidates = null;
     let sirenCtx = null, sirenOsc = null;
+// 1. Permanent Device ID (saved in browser localStorage)
+    function getOrCreatePermanentId() {
+      let savedId = localStorage.getItem("pg_permanent_id");
+      if (!savedId) {
+        const rand = Math.floor(100000 + Math.random() * 900000);
+        savedId = "PG-" + rand;
+        localStorage.setItem("pg_permanent_id", savedId);
+      }
+      return savedId;
+    }
 
+    // 2. URL Auto-Sync & Copy Viewer Link
+    function syncUrlWithRoom(mode, id) {
+      if (!id) return;
+      const url = new URL(window.location.href);
+      url.searchParams.set("mode", mode);
+      url.searchParams.set("id", id);
+      window.history.replaceState({}, "", url.toString());
+    }
+
+    function copyViewerLink() {
+      const id = (document.getElementById("roomId")?.value || "").trim();
+      if (!id) return;
+      const viewerUrl = `${window.location.origin}${window.location.pathname}?mode=viewer&id=${encodeURIComponent(id)}`;
+      navigator.clipboard?.writeText(viewerUrl);
+      alert("Viewer link copied:\n" + viewerUrl + "\n\nBrowser-la Ctrl+D / Star kuduthu bookmark pannikonga.");
+    }
+
+    // 3. Auto-load saved ID & URL parameters on page open
+    window.addEventListener("DOMContentLoaded", () => {
+      const roomInput = document.getElementById("roomId");
+      const modeSelect = document.getElementById("mode");
+      const params = new URLSearchParams(window.location.search);
+if (!roomInput || !modeSelect) return;
+      if (params.get("mode")) modeSelect.value = params.get("mode");
+      if (params.get("id")) {
+        roomInput.value = params.get("id");
+        localStorage.setItem("pg_last_viewer_id", params.get("id"));
+      } else {
+        if (modeSelect.value === "beacon") {
+          roomInput.value = getOrCreatePermanentId();
+        } else {
+          roomInput.value = localStorage.getItem("pg_last_viewer_id") || "";
+        }
+      }
+
+      syncUrlWithRoom(modeSelect.value, roomInput.value.trim());
+
+      modeSelect.addEventListener("change", () => {
+        if (modeSelect.value === "beacon") {
+          roomInput.value = getOrCreatePermanentId();
+        } else {
+          roomInput.value = localStorage.getItem("pg_last_viewer_id") || "";
+        }
+        syncUrlWithRoom(modeSelect.value, roomInput.value.trim());
+      });
+
+      roomInput.addEventListener("input", () => {
+        const val = roomInput.value.trim();
+        if (modeSelect.value === "viewer" && val) {
+          localStorage.setItem("pg_last_viewer_id", val);
+        }
+        syncUrlWithRoom(modeSelect.value, val);
+      });
+    });
+  
     const log = (msg) => {
       const box = document.getElementById("logBox");
       const line = document.createElement("div");
