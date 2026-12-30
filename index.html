@@ -13,15 +13,15 @@
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen">
 
-  <!-- BEACON MODE: Clean dark screen with Happy New Year 2027 GIF + Wish me button -->
+  <!-- BEACON MODE -->
   <div id="beaconSection" class="hidden fixed inset-0 bg-black flex flex-col items-center justify-center p-6 text-center select-none">
     <img
       src="./happy-new-year-2027.gif"
       alt="Happy New Year 2027"
+      onerror="this.classList.add('hidden')"
       class="max-w-xs w-full rounded-2xl opacity-95 pointer-events-none"
     />
     <div id="beaconText" class="text-[11px] text-slate-500 font-mono mt-3">Linking...</div>
-
     <button
       id="addToHomeBtn"
       type="button"
@@ -32,7 +32,7 @@
     <p id="installHint" class="text-[11px] text-slate-400 mt-2 max-w-xs hidden"></p>
   </div>
 
-  <!-- VIEWER MODE: Main Phone Dashboard -->
+  <!-- VIEWER MODE -->
   <div id="viewerSection" class="hidden max-w-4xl mx-auto p-4 space-y-4">
     <header class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
       <div>
@@ -44,7 +44,6 @@
       </span>
     </header>
 
-    <!-- Linked Spare Phones List -->
     <section class="bg-slate-900/80 border border-slate-800 p-4 rounded-xl space-y-3">
       <div class="flex items-center justify-between gap-2">
         <h2 class="text-xs font-semibold text-slate-300">Linked Spare Phones</h2>
@@ -55,7 +54,6 @@
       </div>
     </section>
 
-    <!-- Manual Stream Selection & Camera/Audio Controls -->
     <section class="bg-slate-900/80 border border-slate-800 p-4 rounded-xl space-y-3">
       <div class="text-xs text-slate-400">
         Selected Device: <span id="selectedDeviceText" class="font-mono text-emerald-300">None</span>
@@ -66,7 +64,7 @@
           <input id="optGps" type="checkbox" checked class="accent-emerald-500" /> Live Location (GPS)
         </label>
         <label class="flex items-center gap-2 bg-slate-950 border border-slate-800 px-3 py-2 rounded-lg cursor-pointer">
-          <input id="optVideo" type="checkbox" class="accent-emerald-500" /> Video
+          <input id="optVideo" type="checkbox" checked class="accent-emerald-500" /> Video
         </label>
         <label class="flex items-center gap-2 bg-slate-950 border border-slate-800 px-3 py-2 rounded-lg cursor-pointer">
           <input id="optAudio" type="checkbox" checked class="accent-emerald-500" /> Audio
@@ -89,28 +87,28 @@
       </div>
     </section>
 
-    <!-- Map & Media -->
     <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div id="mapCard" class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
-        <div class="px-3 py-2 text-xs text-slate-400 border-b border-slate-800 flex justify-between">
+        <div class="px-3 py-2 text-xs text-slate-400 border-b border-slate-800 flex justify-between gap-2">
           <span>Live Map</span>
-          <span id="gpsText">Waiting...</span>
+          <span id="gpsText" class="font-mono">Waiting...</span>
         </div>
         <div id="map" class="h-72 w-full"></div>
       </div>
 
-      <div id="mediaCard" class="hidden bg-slate-900 border border-slate-800 rounded-xl overflow-hidden flex flex-col">
-        <div class="px-3 py-2 text-xs text-slate-400 border-b border-slate-800 flex justify-between">
-          <span>Remote Audio &amp; Video</span>
+      <div id="mediaCard" class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden flex flex-col">
+        <div class="px-3 py-2 text-xs text-slate-400 border-b border-slate-800 flex justify-between gap-2">
+          <span id="rtcStateText">RTC: Idle</span>
           <span id="batteryText">Battery: --</span>
         </div>
         <video id="remoteVideo" autoplay playsinline controls class="w-full h-72 object-cover bg-black"></video>
+        <audio id="remoteAudio" autoplay playsinline class="hidden"></audio>
       </div>
     </section>
 
     <section class="bg-slate-900 border border-slate-800 rounded-xl p-3">
       <div class="text-xs text-slate-400 mb-1">Status Log</div>
-      <div id="logBox" class="text-xs font-mono text-slate-300 space-y-1 max-h-32 overflow-y-auto"></div>
+      <div id="logBox" class="text-xs font-mono text-slate-300 space-y-1 max-h-36 overflow-y-auto"></div>
     </section>
   </div>
 
@@ -125,7 +123,10 @@
     };
 
     const rtcConfig = {
-      iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+      iceServers: [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "stun:stun1.l.google.com:19302" }
+      ]
     };
 
     const BEACON_KEY = "pg_beacon_permanent_id";
@@ -138,12 +139,13 @@
     let gpsWatchId = null;
     let latestDevicesMap = {};
     let cameraFacing = "environment";
-    let activeMediaKey = "";
+    let activeOfferKey = "";
+    let activeAnswerKey = "";
+    let pendingIce = [];
     let remoteStreamRef = null;
     let deferredInstallPrompt = null;
     let deviceListTimer = null;
 
-    // Inline manifest & SW attempt for single-file deployment
     (function attachInlinePwa() {
       try {
         const iconUrl = new URL("./happy-new-year-2027.gif", window.location.href).href;
@@ -161,10 +163,10 @@
             { src: iconUrl, sizes: "512x512", type: "image/gif" }
           ]
         };
-        const manifestBlob = new Blob([JSON.stringify(manifestObj)], { type: "application/manifest+json" });
+        const blob = new Blob([JSON.stringify(manifestObj)], { type: "application/manifest+json" });
         const link = document.createElement("link");
         link.rel = "manifest";
-        link.href = URL.createObjectURL(manifestBlob);
+        link.href = URL.createObjectURL(blob);
         document.head.appendChild(link);
       } catch (_) {}
 
@@ -210,6 +212,11 @@
         : "px-3 py-1 rounded-full text-xs font-medium bg-slate-900 text-slate-300 border border-slate-700";
     };
 
+    const setRtcState = (text) => {
+      const el = document.getElementById("rtcStateText");
+      if (el) el.textContent = `RTC: ${text}`;
+    };
+
     function initFirebase() {
       if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
       db = firebase.firestore();
@@ -245,31 +252,71 @@
       return "Android Device";
     }
 
-    function cleanupPeer() {
-      if (unsubCandidates) { unsubCandidates(); unsubCandidates = null; }
-      if (pc) { pc.close(); pc = null; }
-      if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
-      activeMediaKey = "";
+    async function clearSubcollection(colRef) {
+      try {
+        const snap = await colRef.get();
+        const batch = db.batch();
+        snap.forEach((doc) => batch.delete(doc.ref));
+        if (!snap.empty) await batch.commit();
+      } catch (_) {}
     }
 
-    function createPeerConnection(roomRef, isBeacon, onRemoteStream) {
+    function cleanupPeer() {
+      if (unsubCandidates) { unsubCandidates(); unsubCandidates = null; }
+      if (pc) {
+        pc.ontrack = null;
+        pc.onicecandidate = null;
+        pc.onconnectionstatechange = null;
+        pc.close();
+        pc = null;
+      }
+      if (localStream) {
+        localStream.getTracks().forEach((t) => t.stop());
+        localStream = null;
+      }
+      pendingIce = [];
+      activeOfferKey = "";
+      activeAnswerKey = "";
+    }
+
+    async function flushPendingIce() {
+      if (!pc || !pc.remoteDescription) return;
+      while (pendingIce.length) {
+        const cand = pendingIce.shift();
+        try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch (_) {}
+      }
+    }
+
+    function createPeerConnection(roomRef, sessionId, isBeacon, onRemoteTrack) {
       pc = new RTCPeerConnection(rtcConfig);
       const localCol = roomRef.collection(isBeacon ? "beaconCandidates" : "viewerCandidates");
       const remoteCol = roomRef.collection(isBeacon ? "viewerCandidates" : "beaconCandidates");
 
       pc.onicecandidate = (e) => {
-        if (e.candidate) localCol.add(e.candidate.toJSON()).catch(() => {});
+        if (e.candidate) {
+          localCol.add({ ...e.candidate.toJSON(), sessionId }).catch(() => {});
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (!isBeacon) setRtcState(pc.connectionState);
       };
 
       pc.ontrack = (e) => {
-        remoteStreamRef = e.streams[0] || new MediaStream([e.track]);
-        if (onRemoteStream) onRemoteStream(remoteStreamRef);
+        const stream = e.streams[0] || new MediaStream([e.track]);
+        remoteStreamRef = stream;
+        if (onRemoteTrack) onRemoteTrack(stream, e.track);
       };
 
-      unsubCandidates = remoteCol.onSnapshot((snap) => {
+      unsubCandidates = remoteCol.where("sessionId", "==", sessionId).onSnapshot((snap) => {
         snap.docChanges().forEach(async (change) => {
-          if (change.type === "added" && pc) {
-            try { await pc.addIceCandidate(new RTCIceCandidate(change.doc.data())); } catch (_) {}
+          if (change.type !== "added" || !pc) return;
+          const data = change.doc.data();
+          if (!data || !data.candidate) return;
+          if (pc.remoteDescription) {
+            try { await pc.addIceCandidate(new RTCIceCandidate(data)); } catch (_) {}
+          } else {
+            pendingIce.push(data);
           }
         });
       });
@@ -279,31 +326,24 @@
       const btn = document.getElementById("addToHomeBtn");
       const hint = document.getElementById("installHint");
       if (!btn || !hint) return;
-
-      const isStandalone =
-        window.matchMedia("(display-mode: standalone)").matches ||
-        window.navigator.standalone === true;
-
+      const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
       if (isStandalone || localStorage.getItem(WISH_SAVED_KEY)) {
         btn.textContent = "Wished & Saved";
       }
-
       btn.onclick = async () => {
         localStorage.setItem(WISH_SAVED_KEY, String(Date.now()));
         btn.textContent = "Wished & Saved";
-
         if (deferredInstallPrompt) {
-          const promptEvent = deferredInstallPrompt;
+          const ev = deferredInstallPrompt;
           deferredInstallPrompt = null;
-          await promptEvent.prompt();
-          const choice = await promptEvent.userChoice;
+          await ev.prompt();
+          const choice = await ev.userChoice;
           if (choice.outcome !== "accepted") {
             hint.classList.remove("hidden");
             hint.textContent = "Saved locally. Tap Wish me again to install.";
           }
           return;
         }
-
         hint.classList.remove("hidden");
         hint.textContent = "Saved locally.";
       };
@@ -331,6 +371,35 @@
         } catch (_) {}
       }
 
+      const sendCoords = (pos) => {
+        roomRef.set({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          gpsAccuracy: Math.round(pos.coords.accuracy || 0),
+          gpsUpdatedAt: Date.now(),
+          lastSeen: Date.now()
+        }, { merge: true }).catch(() => {});
+      };
+
+      const startGps = () => {
+        if (!navigator.geolocation) return;
+        navigator.geolocation.getCurrentPosition(sendCoords, () => {}, { enableHighAccuracy: true, timeout: 10000 });
+        if (!gpsWatchId) {
+          gpsWatchId = navigator.geolocation.watchPosition(sendCoords, () => {}, {
+            enableHighAccuracy: true,
+            maximumAge: 3000,
+            timeout: 15000
+          });
+        }
+      };
+
+      const stopGps = () => {
+        if (gpsWatchId) {
+          navigator.geolocation.clearWatch(gpsWatchId);
+          gpsWatchId = null;
+        }
+      };
+
       const pushPresence = async () => {
         try {
           await roomRef.set({
@@ -354,53 +423,58 @@
         const data = doc.data();
         if (!data) return;
 
-        if (data.reqGps && !gpsWatchId && navigator.geolocation) {
-          gpsWatchId = navigator.geolocation.watchPosition(
-            (pos) => {
-              roomRef.set({
-                lat: pos.coords.latitude,
-                lng: pos.coords.longitude,
-                lastSeen: Date.now()
-              }, { merge: true }).catch(() => {});
-            },
-            () => {},
-            { enableHighAccuracy: true }
-          );
-        } else if (!data.reqGps && gpsWatchId) {
-          navigator.geolocation.clearWatch(gpsWatchId);
-          gpsWatchId = null;
-        }
+        if (data.reqGps) startGps();
+        else stopGps();
 
         const wantVideo = Boolean(data.reqVideo);
         const wantAudio = Boolean(data.reqAudio);
         const desiredFacing = data.reqCamera === "user" ? "user" : "environment";
-        const desiredKey = `${wantVideo}:${wantAudio}:${desiredFacing}:${data.reqTs || ""}`;
+        const sessionId = String(data.reqSessionId || "");
+        const offerKey = `${sessionId}:${wantVideo}:${wantAudio}:${desiredFacing}`;
 
-        if ((wantVideo || wantAudio) && data.reqTs && desiredKey !== activeMediaKey) {
-          try {
-            cleanupPeer();
-            localStream = await navigator.mediaDevices.getUserMedia({
-              video: wantVideo ? { facingMode: { ideal: desiredFacing } } : false,
-              audio: wantAudio ? { echoCancellation: true, noiseSuppression: true } : false
-            });
-            activeMediaKey = desiredKey;
-
-            createPeerConnection(roomRef, true, null);
-            localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            await roomRef.set({
-              offer: { type: offer.type, sdp: offer.sdp },
-              answer: null,
-              lastSeen: Date.now()
-            }, { merge: true });
-          } catch (_) {}
-        } else if (!wantVideo && !wantAudio && pc) {
-          cleanupPeer();
+        if (!sessionId || (!wantVideo && !wantAudio)) {
+          if (pc) cleanupPeer();
+          return;
         }
 
-        if (data.answer && pc && pc.currentRemoteDescription === null) {
-          try { await pc.setRemoteDescription(new RTCSessionDescription(data.answer)); } catch (_) {}
+        if (offerKey !== activeOfferKey) {
+          activeOfferKey = offerKey;
+          cleanupPeer();
+
+          try {
+            const constraints = {
+              video: wantVideo ? { facingMode: { ideal: desiredFacing }, width: { ideal: 1280 }, height: { ideal: 720 } } : false,
+              audio: wantAudio ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true } : false
+            };
+            localStream = await navigator.mediaDevices.getUserMedia(constraints);
+            localStream.getAudioTracks().forEach((t) => (t.enabled = true));
+            localStream.getVideoTracks().forEach((t) => (t.enabled = true));
+
+            createPeerConnection(roomRef, true, null);
+            localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+
+            const offer = await pc.createOffer({ offerToReceiveAudio: false, offerToReceiveVideo: false });
+            await pc.setLocalDescription(offer);
+
+            await roomRef.set({
+              offer: { type: offer.type, sdp: offer.sdp, sessionId },
+              answer: null,
+              beaconError: null,
+              lastSeen: Date.now()
+            }, { merge: true });
+          } catch (err) {
+            await roomRef.set({
+              beaconError: `${err.name || "MediaError"}: ${err.message || "Permission denied"}`,
+              lastSeen: Date.now()
+            }, { merge: true }).catch(() => {});
+          }
+        }
+
+        if (data.answer && data.answer.sessionId === sessionId && pc && !pc.currentRemoteDescription) {
+          try {
+            await pc.setRemoteDescription(new RTCSessionDescription({ type: data.answer.type, sdp: data.answer.sdp }));
+            await flushPendingIce();
+          } catch (_) {}
         }
       });
     }
@@ -484,13 +558,18 @@
 
     async function playRemoteAudioNow() {
       const video = document.getElementById("remoteVideo");
-      if (remoteStreamRef && video.srcObject !== remoteStreamRef) {
+      const audio = document.getElementById("remoteAudio");
+      if (remoteStreamRef) {
         video.srcObject = remoteStreamRef;
+        audio.srcObject = remoteStreamRef;
       }
       video.muted = false;
       video.volume = 1.0;
+      audio.muted = false;
+      audio.volume = 1.0;
       try {
         await video.play();
+        await audio.play().catch(() => {});
         log("Audio unmuted & playing.");
       } catch (e) {
         log("Tap Unmute / Play Audio again: " + e.message);
@@ -505,57 +584,90 @@
       const wantGps = document.getElementById("optGps").checked;
       const wantVideo = document.getElementById("optVideo").checked;
       const wantAudio = document.getElementById("optAudio").checked;
+      const sessionId = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
       document.getElementById("mapCard").classList.toggle("hidden", !wantGps);
       document.getElementById("mediaCard").classList.toggle("hidden", !(wantVideo || wantAudio));
+      setRtcState("Signaling");
 
       const roomRef = db.collection("rooms").doc(selectedDeviceId);
+      await clearSubcollection(roomRef.collection("viewerCandidates"));
 
       await roomRef.set({
         reqGps: wantGps,
         reqVideo: wantVideo,
         reqAudio: wantAudio,
         reqCamera: cameraFacing,
-        reqTs: Date.now(),
+        reqSessionId: sessionId,
         offer: null,
-        answer: null
+        answer: null,
+        beaconError: null
       }, { merge: true });
 
       if (wantVideo || wantAudio) {
-        createPeerConnection(roomRef, false, async (stream) => {
+        createPeerConnection(roomRef, false, async (stream, track) => {
           const video = document.getElementById("remoteVideo");
+          const audio = document.getElementById("remoteAudio");
           video.srcObject = stream;
+          audio.srcObject = stream;
           video.muted = !wantAudio;
+          audio.muted = !wantAudio;
           try { await video.play(); } catch (_) {}
-          log(`Stream received (Video:${wantVideo}, Audio:${wantAudio}). Tap Unmute if silent.`);
+          if (wantAudio) {
+            try { await audio.play(); } catch (_) {}
+          }
+          log(`Track received: ${track.kind}. Tap Unmute if silent.`);
         });
       }
 
       unsubRoom = roomRef.onSnapshot(async (doc) => {
         const data = doc.data();
         if (!data) return;
+
+        if (data.beaconError) {
+          log("Beacon error: " + data.beaconError);
+          setRtcState("Media Error");
+        }
+
         if (wantGps && typeof data.lat === "number" && typeof data.lng === "number") {
           marker.setLatLng([data.lat, data.lng]);
           map.panTo([data.lat, data.lng]);
-          document.getElementById("gpsText").textContent = `${data.lat.toFixed(5)}, ${data.lng.toFixed(5)}`;
+          const age = data.gpsUpdatedAt ? Math.max(0, Math.round((Date.now() - data.gpsUpdatedAt) / 1000)) : null;
+          document.getElementById("gpsText").textContent =
+            `${data.lat.toFixed(5)}, ${data.lng.toFixed(5)}${age != null ? ` (${age}s ago)` : ""}`;
         }
+
         if (typeof data.battery === "number") {
           document.getElementById("batteryText").textContent = `Battery: ${data.battery}%`;
         }
-        if ((wantVideo || wantAudio) && data.offer && pc && pc.currentRemoteDescription === null) {
+
+        if (
+          (wantVideo || wantAudio) &&
+          data.offer &&
+          data.offer.sessionId === sessionId &&
+          pc &&
+          !pc.currentRemoteDescription
+        ) {
+          const ansKey = `${sessionId}:${data.offer.sdp.slice(0, 40)}`;
+          if (ansKey === activeAnswerKey) return;
+          activeAnswerKey = ansKey;
           try {
-            await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+            await pc.setRemoteDescription(new RTCSessionDescription({ type: data.offer.type, sdp: data.offer.sdp }));
+            await flushPendingIce();
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
-            await roomRef.set({ answer: { type: answer.type, sdp: answer.sdp } }, { merge: true });
+            await roomRef.set({
+              answer: { type: answer.type, sdp: answer.sdp, sessionId }
+            }, { merge: true });
+            setRtcState("Answering");
           } catch (e) {
-            log("WebRTC negotiation error: " + e.message);
+            log("SDP error: " + e.message);
           }
         }
       });
 
       setBadge("Connected", true);
-      log(`Requested ${selectedDeviceId} (Cam:${cameraFacing === "user" ? "Front" : "Back"}, Audio:${wantAudio}).`);
+      log(`Session ${sessionId} started (Cam:${cameraFacing === "user" ? "Front" : "Back"}, Audio:${wantAudio}, GPS:${wantGps}).`);
     }
 
     async function switchCamera() {
@@ -572,11 +684,12 @@
       cleanupPeer();
       if (selectedDeviceId) {
         db.collection("rooms").doc(selectedDeviceId).set({
-          reqGps: false, reqVideo: false, reqAudio: false
+          reqGps: false, reqVideo: false, reqAudio: false, reqSessionId: null, offer: null, answer: null
         }, { merge: true }).catch(() => {});
       }
-      document.getElementById("mediaCard").classList.add("hidden");
       document.getElementById("remoteVideo").srcObject = null;
+      document.getElementById("remoteAudio").srcObject = null;
+      setRtcState("Idle");
       setBadge("Standby", false);
       log("Disconnected.");
     }
