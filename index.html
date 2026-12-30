@@ -25,11 +25,11 @@
         <p class="text-xs text-slate-400">Dual-Phone GPS, Audio &amp; Video Beacon</p>
       </div>
       <span id="connBadge" class="px-3 py-1 rounded-full text-xs font-medium bg-amber-950 text-amber-300 border border-amber-800">
-        Config Required
+        Connecting...
       </span>
     </header>
 
-    <section class="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-900/80 border border-slate-800 p-4 rounded-xl">
+    <section class="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-900/80 border border-slate-800 p-4 rounded-xl">
       <div>
         <label class="block text-xs text-slate-400 mb-1">Mode</label>
         <select id="modeSelect" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm">
@@ -38,19 +38,13 @@
         </select>
       </div>
       <div>
-        <label class="block text-xs text-slate-400 mb-1">6-Digit Room ID</label>
+        <label class="block text-xs text-slate-400 mb-1">Permanent 6-Digit Room ID</label>
         <div class="flex gap-2">
-          <input id="roomInput" type="text" maxlength="6" placeholder="123456" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono" />
-          <button id="genRoomBtn" type="button" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs">Gen</button>
+          <input id="roomInput" type="text" maxlength="6" readonly class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono tracking-widest text-emerald-300" />
+          <button id="copyLinkBtn" type="button" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs whitespace-nowrap border border-slate-700">
+            Copy Viewer Link
+          </button>
         </div>
-      </div>
-      <div class="flex items-end gap-2">
-        <button id="startBtn" type="button" class="flex-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-sm font-semibold">
-          Start
-        </button>
-        <button id="stopBtn" type="button" class="rounded-lg bg-rose-700 hover:bg-rose-600 px-4 py-2 text-sm font-semibold">
-          Stop
-        </button>
       </div>
     </section>
 
@@ -91,7 +85,6 @@
   </div>
 
   <script>
-    // Replace these placeholders with your Firebase Web SDK config
     const firebaseConfig = {
       apiKey: "AIzaSyCyg0i6Pm6eSCafrcvaTgYe-hIZsSBUzGE",
       authDomain: "find-my-dives.firebaseapp.com",
@@ -105,129 +98,13 @@
       iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
     };
 
+    const STORAGE_KEY = "pg_fixed_room_id";
     let db = null;
     let map, marker, wakeLock = null, localStream = null, pc = null;
     let facingMode = "environment";
     let unsubRoom = null, unsubCandidates = null;
     let sirenCtx = null, sirenOsc = null;
-// 1. Permanent Device ID (saved in browser localStorage)
-    function getOrCreatePermanentId() {
-      let savedId = localStorage.getItem("pg_permanent_id");
-      if (!savedId) {
-        const rand = Math.floor(100000 + Math.random() * 900000);
-        savedId = "PG-" + rand;
-        localStorage.setItem("pg_permanent_id", savedId);
-      }
-      return savedId;
-    }
 
-    // 2. URL Auto-Sync & Copy Viewer Link
-    function syncUrlWithRoom(mode, id) {
-      if (!id) return;
-      const url = new URL(window.location.href);
-      url.searchParams.set("mode", mode);
-      url.searchParams.set("id", id);
-      window.history.replaceState({}, "", url.toString());
-    }
-
-    function copyViewerLink() {
-      const id = (document.getElementById("roomId")?.value || "").trim();
-      if (!id) return;
-      const viewerUrl = `${window.location.origin}${window.location.pathname}?mode=viewer&id=${encodeURIComponent(id)}`;
-      navigator.clipboard?.writeText(viewerUrl);
-      alert("Viewer link copied:\n" + viewerUrl + "\n\nBrowser-la Ctrl+D / Star kuduthu bookmark pannikonga.");
-    }
-
-    // 3. Auto-load saved ID & URL parameters on page open
-    window.addEventListener("DOMContentLoaded", () => {
-      const roomInput = document.getElementById("roomId");
-      const modeSelect = document.getElementById("mode");
-      const params = new URLSearchParams(window.location.search);
-if (!roomInput || !modeSelect) return;
-      if (params.get("mode")) modeSelect.value = params.get("mode");
-      if (params.get("id")) {
-        roomInput.value = params.get("id");
-        localStorage.setItem("pg_last_viewer_id", params.get("id"));
-      } else {
-        if (modeSelect.value === "beacon") {
-          roomInput.value = getOrCreatePermanentId();
-        } else {
-          roomInput.value = localStorage.getItem("pg_last_viewer_id") || "";
-        }
-      }
-
-      syncUrlWithRoom(modeSelect.value, roomInput.value.trim());
-
-      modeSelect.addEventListener("change", () => {
-        if (modeSelect.value === "beacon") {
-          roomInput.value = getOrCreatePermanentId();
-        } else {
-          roomInput.value = localStorage.getItem("pg_last_viewer_id") || "";
-        }
-        syncUrlWithRoom(modeSelect.value, roomInput.value.trim());
-      });
-// Lock ONE permanent 6-digit ID per browser (no auto-change)
-    function lockPermanentRoomId() {
-      const roomInput = document.getElementById("roomId");
-      const modeSelect = document.getElementById("mode");
-      if (!roomInput) return;
-
-      const params = new URLSearchParams(window.location.search);
-      const urlId = (params.get("id") || "").trim();
-
-      let fixedId = localStorage.getItem("pg_fixed_room_id");
-      if (urlId) {
-        fixedId = urlId;
-        localStorage.setItem("pg_fixed_room_id", fixedId);
-      } else if (!fixedId) {
-        fixedId = String(Math.floor(100000 + Math.random() * 900000));
-        localStorage.setItem("pg_fixed_room_id", fixedId);
-      }
-
-      roomInput.value = fixedId;
-
-      // Override Gen button so it doesn't randomly change the ID
-      const genBtn = Array.from(document.querySelectorAll("button")).find(
-        (b) => b.textContent.trim().toLowerCase() === "gen"
-      );
-      if (genBtn) {
-        genBtn.onclick = (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          roomInput.value = localStorage.getItem("pg_fixed_room_id") || fixedId;
-        };
-      }
-
-      // Keep ID locked even if mode changes
-      if (modeSelect) {
-        modeSelect.addEventListener("change", () => {
-          roomInput.value = localStorage.getItem("pg_fixed_room_id") || fixedId;
-        });
-      }
-
-      // Watch for any script overwriting roomId.value
-      const observer = new MutationObserver(() => {
-        const saved = localStorage.getItem("pg_fixed_room_id");
-        if (saved && roomInput.value !== saved && document.activeElement !== roomInput) {
-          roomInput.value = saved;
-        }
-      });
-      observer.observe(roomInput, { attributes: true, attributeFilter: ["value"] });
-    }
-
-    window.addEventListener("load", () => {
-      lockPermanentRoomId();
-      setTimeout(lockPermanentRoomId, 300);
-    });
-      roomInput.addEventListener("input", () => {
-        const val = roomInput.value.trim();
-        if (modeSelect.value === "viewer" && val) {
-          localStorage.setItem("pg_last_viewer_id", val);
-        }
-        syncUrlWithRoom(modeSelect.value, val);
-      });
-    });
-  
     const log = (msg) => {
       const box = document.getElementById("logBox");
       const line = document.createElement("div");
@@ -243,14 +120,36 @@ if (!roomInput || !modeSelect) return;
         : "px-3 py-1 rounded-full text-xs font-medium bg-rose-950 text-rose-300 border border-rose-800";
     };
 
+    function getOrCreateFixedRoomId() {
+      const params = new URLSearchParams(window.location.search);
+      const urlId = (params.get("id") || "").trim();
+      let id = localStorage.getItem(STORAGE_KEY);
+
+      if (/^\d{6}$/.test(urlId)) {
+        id = urlId;
+        localStorage.setItem(STORAGE_KEY, id);
+      } else if (!/^\d{6}$/.test(id || "")) {
+        id = String(Math.floor(100000 + Math.random() * 900000));
+        localStorage.setItem(STORAGE_KEY, id);
+      }
+      return id;
+    }
+
+    function syncUrl(mode, id) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("mode", mode);
+      url.searchParams.set("id", id);
+      window.history.replaceState({}, "", url.toString());
+    }
+
     function initMap() {
-  map = L.map("map").setView([12.9516, 80.1462], 14);
-  L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
-    maxZoom: 19,
-    attribution: "Tiles &copy; Esri"
-  }).addTo(map);
-  marker = L.marker([12.9516, 80.1462]).addTo(map);
-}
+      map = L.map("map").setView([12.9516, 80.1462], 14);
+      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
+        maxZoom: 19,
+        attribution: "Tiles &copy; Esri"
+      }).addTo(map);
+      marker = L.marker([12.9516, 80.1462]).addTo(map);
+    }
 
     function initFirebase() {
       if (firebaseConfig.apiKey === "YOUR_API_KEY") {
@@ -307,8 +206,7 @@ if (!roomInput || !modeSelect) return;
       };
 
       pc.ontrack = (e) => {
-        const video = document.getElementById("remoteVideo");
-        video.srcObject = e.streams[0];
+        document.getElementById("remoteVideo").srcObject = e.streams[0];
         log("Remote media stream connected.");
       };
 
@@ -350,7 +248,7 @@ if (!roomInput || !modeSelect) return;
       unsubRoom = roomRef.onSnapshot(async (doc) => {
         const data = doc.data();
         if (!data) return;
-        if (data.answer && pc.currentRemoteDescription === null) {
+        if (data.answer && pc && pc.currentRemoteDescription === null) {
           await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
           log("Viewer connected.");
         }
@@ -374,7 +272,7 @@ if (!roomInput || !modeSelect) return;
         if (typeof data.battery === "number") {
           document.getElementById("batteryText").textContent = `Battery: ${data.battery}%`;
         }
-        if (data.offer && pc.currentRemoteDescription === null) {
+        if (data.offer && pc && pc.currentRemoteDescription === null) {
           await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
@@ -385,35 +283,41 @@ if (!roomInput || !modeSelect) return;
     }
 
     function stopSession() {
-      if (unsubRoom) unsubRoom();
-      if (unsubCandidates) unsubCandidates();
+      if (unsubRoom) { unsubRoom(); unsubRoom = null; }
+      if (unsubCandidates) { unsubCandidates(); unsubCandidates = null; }
       if (pc) { pc.close(); pc = null; }
       if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
       if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
-      setBadge("Stopped", false);
-      log("Session stopped.");
     }
 
-    document.getElementById("genRoomBtn").onclick = () => {
-      document.getElementById("roomInput").value = String(Math.floor(100000 + Math.random() * 900000));
-    };
-
-    document.getElementById("startBtn").onclick = async () => {
+    async function autoConnect() {
       if (!initFirebase()) return;
-      const roomId = document.getElementById("roomInput").value.trim();
-      if (!/^\d{6}$/.test(roomId)) {
-        log("Enter a valid 6-digit Room ID.");
-        return;
-      }
-      stopSession();
-      const roomRef = db.collection("rooms").doc(roomId);
       const mode = document.getElementById("modeSelect").value;
-      setBadge(`Live (${mode})`, true);
-      if (mode === "beacon") await startBeacon(roomRef);
-      else await startViewer(roomRef);
-    };
+      const roomId = document.getElementById("roomInput").value.trim();
+      syncUrl(mode, roomId);
+      stopSession();
 
-    document.getElementById("stopBtn").onclick = stopSession;
+      const roomRef = db.collection("rooms").doc(roomId);
+      setBadge(`Live (${mode})`, true);
+      log(`Auto-connecting as ${mode} (Room ${roomId})...`);
+
+      try {
+        if (mode === "beacon") await startBeacon(roomRef);
+        else await startViewer(roomRef);
+      } catch (e) {
+        setBadge("Permission / Error", false);
+        log("Error: " + e.message);
+      }
+    }
+
+    document.getElementById("modeSelect").addEventListener("change", autoConnect);
+
+    document.getElementById("copyLinkBtn").onclick = () => {
+      const id = document.getElementById("roomInput").value.trim();
+      const viewerUrl = `${window.location.origin}${window.location.pathname}?mode=viewer&id=${encodeURIComponent(id)}`;
+      navigator.clipboard?.writeText(viewerUrl);
+      alert("Viewer link copied:\n" + viewerUrl + "\n\nBrowser-la Bookmark / Add to Home Screen pannikonga.");
+    };
 
     document.getElementById("blackoutBtn").onclick = () => {
       document.getElementById("blackoutOverlay").classList.remove("hidden");
@@ -424,7 +328,10 @@ if (!roomInput || !modeSelect) return;
 
     document.getElementById("switchCamBtn").onclick = async () => {
       facingMode = facingMode === "environment" ? "user" : "environment";
-      log("Camera mode set to: " + facingMode + ". Restart Beacon to apply.");
+      log("Switching camera to: " + facingMode);
+      if (document.getElementById("modeSelect").value === "beacon") {
+        await autoConnect();
+      }
     };
 
     document.getElementById("sirenBtn").onclick = async () => {
@@ -436,8 +343,14 @@ if (!roomInput || !modeSelect) return;
       }
     };
 
+    // Init on load
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("mode") === "viewer" || params.get("mode") === "beacon") {
+      document.getElementById("modeSelect").value = params.get("mode");
+    }
+    document.getElementById("roomInput").value = getOrCreateFixedRoomId();
     initMap();
-    initFirebase();
+    autoConnect();
   </script>
 </body>
 </html>
