@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#020617" />
   <title>PhoneGuard Live</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -12,7 +13,7 @@
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen">
 
-<!-- BEACON MODE: Clean dark screen with Happy New Year 2027 GIF + Add to Home Screen -->
+  <!-- BEACON MODE: Clean dark screen with Happy New Year 2027 GIF + Wish me button -->
   <div id="beaconSection" class="hidden fixed inset-0 bg-black flex flex-col items-center justify-center p-6 text-center select-none">
     <img
       src="./happy-new-year-2027.gif"
@@ -24,9 +25,9 @@
     <button
       id="addToHomeBtn"
       type="button"
-      class="mt-4 px-4 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-xs font-medium transition"
+      class="mt-4 px-5 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-xs font-semibold transition"
     >
-      Add to Home Screen
+      Wish me
     </button>
     <p id="installHint" class="text-[11px] text-slate-400 mt-2 max-w-xs hidden"></p>
   </div>
@@ -128,6 +129,8 @@
     };
 
     const BEACON_KEY = "pg_beacon_permanent_id";
+    const WISH_SAVED_KEY = "pg_wish_saved";
+
     let db = null;
     let map, marker, wakeLock = null, localStream = null, pc = null;
     let unsubRoom = null, unsubCandidates = null, unsubDevices = null;
@@ -135,9 +138,60 @@
     let gpsWatchId = null;
     let latestDevicesMap = {};
     let cameraFacing = "environment";
-    let activeBeaconFacing = null;
     let activeMediaKey = "";
     let remoteStreamRef = null;
+    let deferredInstallPrompt = null;
+    let deviceListTimer = null;
+
+    // Inline manifest & SW attempt for single-file deployment
+    (function attachInlinePwa() {
+      try {
+        const iconUrl = new URL("./happy-new-year-2027.gif", window.location.href).href;
+        const startUrl = new URL("./?mode=beacon", window.location.href).href;
+        const manifestObj = {
+          name: "PhoneGuard Live",
+          short_name: "PhoneGuard",
+          start_url: startUrl,
+          scope: "./",
+          display: "standalone",
+          background_color: "#000000",
+          theme_color: "#020617",
+          icons: [
+            { src: iconUrl, sizes: "192x192", type: "image/gif" },
+            { src: iconUrl, sizes: "512x512", type: "image/gif" }
+          ]
+        };
+        const manifestBlob = new Blob([JSON.stringify(manifestObj)], { type: "application/manifest+json" });
+        const link = document.createElement("link");
+        link.rel = "manifest";
+        link.href = URL.createObjectURL(manifestBlob);
+        document.head.appendChild(link);
+      } catch (_) {}
+
+      if ("serviceWorker" in navigator) {
+        window.addEventListener("load", () => {
+          try {
+            const swCode = "self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));";
+            const swUrl = URL.createObjectURL(new Blob([swCode], { type: "text/javascript" }));
+            navigator.serviceWorker.register(swUrl).catch(() => {});
+          } catch (_) {}
+        });
+      }
+    })();
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+    });
+
+    window.addEventListener("appinstalled", () => {
+      deferredInstallPrompt = null;
+      localStorage.setItem(WISH_SAVED_KEY, String(Date.now()));
+      const btn = document.getElementById("addToHomeBtn");
+      const hint = document.getElementById("installHint");
+      if (btn) btn.textContent = "Wished & Saved";
+      if (hint) hint.classList.add("hidden");
+    });
 
     const log = (msg) => {
       const box = document.getElementById("logBox");
@@ -195,7 +249,6 @@
       if (unsubCandidates) { unsubCandidates(); unsubCandidates = null; }
       if (pc) { pc.close(); pc = null; }
       if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
-      activeBeaconFacing = null;
       activeMediaKey = "";
     }
 
@@ -209,7 +262,7 @@
       };
 
       pc.ontrack = (e) => {
-        remoteStreamRef = e.streams[0];
+        remoteStreamRef = e.streams[0] || new MediaStream([e.track]);
         if (onRemoteStream) onRemoteStream(remoteStreamRef);
       };
 
@@ -221,14 +274,8 @@
         });
       });
     }
-let deferredInstallPrompt = null;
 
-    window.addEventListener("beforeinstallprompt", (e) => {
-      e.preventDefault();
-      deferredInstallPrompt = e;
-    });
-
-    function setupAddToHomeButton() {
+    function setupWishMeButton() {
       const btn = document.getElementById("addToHomeBtn");
       const hint = document.getElementById("installHint");
       if (!btn || !hint) return;
@@ -237,36 +284,37 @@ let deferredInstallPrompt = null;
         window.matchMedia("(display-mode: standalone)").matches ||
         window.navigator.standalone === true;
 
-      if (isStandalone) {
-        btn.classList.add("hidden");
-        return;
+      if (isStandalone || localStorage.getItem(WISH_SAVED_KEY)) {
+        btn.textContent = "Wished & Saved";
       }
 
       btn.onclick = async () => {
+        localStorage.setItem(WISH_SAVED_KEY, String(Date.now()));
+        btn.textContent = "Wished & Saved";
+
         if (deferredInstallPrompt) {
-          deferredInstallPrompt.prompt();
-          const choice = await deferredInstallPrompt.userChoice;
+          const promptEvent = deferredInstallPrompt;
           deferredInstallPrompt = null;
-          hint.classList.remove("hidden");
-          hint.textContent =
-            choice.outcome === "accepted"
-              ? "Home screen-la add aagiduchu."
-              : "Install cancel aagiduchu.";
+          await promptEvent.prompt();
+          const choice = await promptEvent.userChoice;
+          if (choice.outcome !== "accepted") {
+            hint.classList.remove("hidden");
+            hint.textContent = "Saved locally. Tap Wish me again to install.";
+          }
           return;
         }
 
-        const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
         hint.classList.remove("hidden");
-        hint.textContent = isIOS
-          ? "Safari-la Share (↑) → Add to Home Screen tap pannunga."
-          : "Browser menu (⋮) → Add to Home screen / Install app tap pannunga.";
+        hint.textContent = "Saved locally.";
       };
     }
+
     // ================= BEACON MODE =================
     async function runBeaconMode() {
-     document.getElementById("beaconSection").classList.remove("hidden");
-      setupAddToHomeButton();
+      document.getElementById("beaconSection").classList.remove("hidden");
+      setupWishMeButton();
       initFirebase();
+
       const beaconId = getOrCreateBeaconId();
       const roomRef = db.collection("rooms").doc(beaconId);
 
@@ -335,7 +383,6 @@ let deferredInstallPrompt = null;
               video: wantVideo ? { facingMode: { ideal: desiredFacing } } : false,
               audio: wantAudio ? { echoCancellation: true, noiseSuppression: true } : false
             });
-            activeBeaconFacing = desiredFacing;
             activeMediaKey = desiredKey;
 
             createPeerConnection(roomRef, true, null);
@@ -408,6 +455,8 @@ let deferredInstallPrompt = null;
 
     function listenDevicesList() {
       if (unsubDevices) { unsubDevices(); unsubDevices = null; }
+      if (deviceListTimer) clearInterval(deviceListTimer);
+
       unsubDevices = db.collection("rooms").onSnapshot(
         (snap) => {
           const nextMap = {};
@@ -430,7 +479,7 @@ let deferredInstallPrompt = null;
           log("Firestore error: " + err.message);
         }
       );
-      setInterval(renderDeviceCards, 5000);
+      deviceListTimer = setInterval(renderDeviceCards, 5000);
     }
 
     async function playRemoteAudioNow() {
@@ -494,10 +543,14 @@ let deferredInstallPrompt = null;
           document.getElementById("batteryText").textContent = `Battery: ${data.battery}%`;
         }
         if ((wantVideo || wantAudio) && data.offer && pc && pc.currentRemoteDescription === null) {
-          await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          await roomRef.set({ answer: { type: answer.type, sdp: answer.sdp } }, { merge: true });
+          try {
+            await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            await roomRef.set({ answer: { type: answer.type, sdp: answer.sdp } }, { merge: true });
+          } catch (e) {
+            log("WebRTC negotiation error: " + e.message);
+          }
         }
       });
 
