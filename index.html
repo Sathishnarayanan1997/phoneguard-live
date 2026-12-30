@@ -12,12 +12,23 @@
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen">
 
-  <!-- BEACON MODE: Clean dark screen with Happy New animation (no sound/controls) -->
+<!-- BEACON MODE: Clean dark screen with Happy New Year 2027 GIF + Add to Home Screen -->
   <div id="beaconSection" class="hidden fixed inset-0 bg-black flex flex-col items-center justify-center p-6 text-center select-none">
-    <div class="px-6 py-4 rounded-2xl border border-amber-500/30 bg-amber-950/20 animate-pulse">
-      <div class="text-3xl font-bold tracking-wide text-amber-300">Happy New</div>
-      <div id="beaconText" class="text-[11px] text-slate-500 font-mono mt-2">Linking...</div>
-    </div>
+    <img
+      src="./happy-new-year-2027.gif"
+      alt="Happy New Year 2027"
+      class="max-w-xs w-full rounded-2xl opacity-95 pointer-events-none"
+    />
+    <div id="beaconText" class="text-[11px] text-slate-500 font-mono mt-3">Linking...</div>
+
+    <button
+      id="addToHomeBtn"
+      type="button"
+      class="mt-4 px-4 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-xs font-medium transition"
+    >
+      Add to Home Screen
+    </button>
+    <p id="installHint" class="text-[11px] text-slate-400 mt-2 max-w-xs hidden"></p>
   </div>
 
   <!-- VIEWER MODE: Main Phone Dashboard -->
@@ -210,10 +221,51 @@
         });
       });
     }
+let deferredInstallPrompt = null;
 
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+    });
+
+    function setupAddToHomeButton() {
+      const btn = document.getElementById("addToHomeBtn");
+      const hint = document.getElementById("installHint");
+      if (!btn || !hint) return;
+
+      const isStandalone =
+        window.matchMedia("(display-mode: standalone)").matches ||
+        window.navigator.standalone === true;
+
+      if (isStandalone) {
+        btn.classList.add("hidden");
+        return;
+      }
+
+      btn.onclick = async () => {
+        if (deferredInstallPrompt) {
+          deferredInstallPrompt.prompt();
+          const choice = await deferredInstallPrompt.userChoice;
+          deferredInstallPrompt = null;
+          hint.classList.remove("hidden");
+          hint.textContent =
+            choice.outcome === "accepted"
+              ? "Home screen-la add aagiduchu."
+              : "Install cancel aagiduchu.";
+          return;
+        }
+
+        const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+        hint.classList.remove("hidden");
+        hint.textContent = isIOS
+          ? "Safari-la Share (↑) → Add to Home Screen tap pannunga."
+          : "Browser menu (⋮) → Add to Home screen / Install app tap pannunga.";
+      };
+    }
     // ================= BEACON MODE =================
     async function runBeaconMode() {
-      document.getElementById("beaconSection").classList.remove("hidden");
+     document.getElementById("beaconSection").classList.remove("hidden");
+      setupAddToHomeButton();
       initFirebase();
       const beaconId = getOrCreateBeaconId();
       const roomRef = db.collection("rooms").doc(beaconId);
