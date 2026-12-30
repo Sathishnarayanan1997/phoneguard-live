@@ -191,7 +191,26 @@
         try { wakeLock = await navigator.wakeLock.request("screen"); } catch (_) {}
       }
 
-      // Register device in main phone's permanent list
+      // Auto-detect Mobile Model Name (Chrome Android Client Hints + UA fallback)
+      async function getDeviceModelName() {
+        try {
+          if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+            const ua = await navigator.userAgentData.getHighEntropyValues(["model", "platform"]);
+            if (ua.model && ua.model.trim()) return ua.model.trim();
+          }
+        } catch (_) {}
+
+        const uaStr = navigator.userAgent || "";
+        const match = uaStr.match(/Android\s[\d.]+;\s*([^;)]+?)(?:\s+Build\/|\))/i);
+        if (match && match[1] && !match[1].toLowerCase().includes("wv")) {
+          return match[1].trim();
+        }
+        return /iPhone/i.test(uaStr) ? "iPhone" : /iPad/i.test(uaStr) ? "iPad" : "Android Phone";
+      }
+
+      const detectedModel = await getDeviceModelName();
+
+      // Register device in main phone's permanent list with model name
       let batteryPct = null;
       if ("getBattery" in navigator) {
         try {
@@ -202,7 +221,8 @@
 
       await roomRef.set({
         deviceId: beaconId,
-        label: "Spare Phone " + beaconId,
+        model: detectedModel,
+        label: detectedModel,
         online: true,
         battery: batteryPct,
         lastSeen: Date.now()
