@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PhoneGuard Live</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+  <div id="blackoutOverlay" class="hidden fixed inset-0 z-50 bg-black flex flex-col items-center justify-center p-6 text-center">
+    <p class="text-slate-500 text-sm mb-4">Blackout Mode Active (Wake Lock ON)</p>
+    <button id="exitBlackoutBtn" class="px-4 py-2 rounded-lg bg-slate-800 text-slate-200 text-sm border border-slate-700">
+      Tap to Unlock Screen
+    </button>
+  </div>
+
+  <div class="max-w-4xl mx-auto p-4 space-y-4">
+    <header class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+      <div>
+        <h1 class="text-xl font-bold tracking-tight">PhoneGuard Live</h1>
+        <p class="text-xs text-slate-400">Dual-Phone GPS, Audio &amp; Video Beacon</p>
+      </div>
+      <span id="connBadge" class="px-3 py-1 rounded-full text-xs font-medium bg-amber-950 text-amber-300 border border-amber-800">
+        Config Required
+      </span>
+    </header>
+
+    <section class="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-900/80 border border-slate-800 p-4 rounded-xl">
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Mode</label>
+        <select id="modeSelect" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm">
+          <option value="beacon">Beacon Mode (Spare Phone)</option>
+          <option value="viewer">Viewer Mode (Main Phone)</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">6-Digit Room ID</label>
+        <div class="flex gap-2">
+          <input id="roomInput" type="text" maxlength="6" placeholder="123456" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono" />
+          <button id="genRoomBtn" type="button" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs">Gen</button>
+        </div>
+      </div>
+      <div class="flex items-end gap-2">
+        <button id="startBtn" type="button" class="flex-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-sm font-semibold">
+          Start
+        </button>
+        <button id="stopBtn" type="button" class="rounded-lg bg-rose-700 hover:bg-rose-600 px-4 py-2 text-sm font-semibold">
+          Stop
+        </button>
+      </div>
+    </section>
+
+    <section class="flex flex-wrap gap-2">
+      <button id="blackoutBtn" type="button" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs">
+        Blackout Mode (Beacon)
+      </button>
+      <button id="switchCamBtn" type="button" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs">
+        Switch Camera
+      </button>
+      <button id="sirenBtn" type="button" class="px-3 py-2 rounded-lg bg-amber-700 hover:bg-amber-600 text-xs">
+        Trigger Siren
+      </button>
+    </section>
+
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+        <div class="px-3 py-2 text-xs text-slate-400 border-b border-slate-800 flex justify-between">
+          <span>Live Map</span>
+          <span id="gpsText">Waiting for GPS...</span>
+        </div>
+        <div id="map" class="h-72 w-full"></div>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden flex flex-col">
+        <div class="px-3 py-2 text-xs text-slate-400 border-b border-slate-800 flex justify-between">
+          <span>Camera &amp; Audio Stream</span>
+          <span id="batteryText">Battery: --</span>
+        </div>
+        <video id="remoteVideo" autoplay playsinline controls class="w-full h-72 object-cover bg-black"></video>
+      </div>
+    </section>
+
+    <section class="bg-slate-900 border border-slate-800 rounded-xl p-3">
+      <div class="text-xs text-slate-400 mb-1">Status Log</div>
+      <div id="logBox" class="text-xs font-mono text-slate-300 space-y-1 max-h-36 overflow-y-auto"></div>
+    </section>
+  </div>
+
+  <script>
+    // Replace these placeholders with your Firebase Web SDK config
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT.firebaseapp.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_PROJECT.appspot.com",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+
+    const rtcConfig = {
+      iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+    };
+
+    let db = null;
+    let map, marker, wakeLock = null, localStream = null, pc = null;
+    let facingMode = "environment";
+    let unsubRoom = null, unsubCandidates = null;
+    let sirenCtx = null, sirenOsc = null;
+
+    const log = (msg) => {
+      const box = document.getElementById("logBox");
+      const line = document.createElement("div");
+      line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+      box.prepend(line);
+    };
+
+    const setBadge = (text, ok) => {
+      const badge = document.getElementById("connBadge");
+      badge.textContent = text;
+      badge.className = ok
+        ? "px-3 py-1 rounded-full text-xs font-medium bg-emerald-950 text-emerald-300 border border-emerald-700"
+        : "px-3 py-1 rounded-full text-xs font-medium bg-rose-950 text-rose-300 border border-rose-800";
+    };
+
+    function initMap() {
+      map = L.map("map").setView([12.9516, 80.1462], 14);
+      L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap &copy; CARTO"
+      }).addTo(map);
+      marker = L.marker([12.9516, 80.1462]).addTo(map);
+    }
+
+    function initFirebase() {
+      if (firebaseConfig.apiKey === "YOUR_API_KEY") {
+        setBadge("Paste Firebase Config", false);
+        log("Update firebaseConfig in index.html before starting.");
+        return false;
+      }
+      if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+      db = firebase.firestore();
+      setBadge("Firebase Ready", true);
+      return true;
+    }
+
+    async function requestWakeLock() {
+      try {
+        if ("wakeLock" in navigator) {
+          wakeLock = await navigator.wakeLock.request("screen");
+          log("Wake Lock enabled.");
+        }
+      } catch (e) {
+        log("Wake Lock unavailable: " + e.message);
+      }
+    }
+
+    async function updateBattery(roomRef) {
+      if (!("getBattery" in navigator)) return;
+      const bat = await navigator.getBattery();
+      const pct = Math.round(bat.level * 100);
+      document.getElementById("batteryText").textContent = `Battery: ${pct}%`;
+      await roomRef.set({ battery: pct, updatedAt: Date.now() }, { merge: true });
+    }
+
+    function playSiren() {
+      if (sirenOsc) return;
+      sirenCtx = new (window.AudioContext || window.webkitAudioContext)();
+      sirenOsc = sirenCtx.createOscillator();
+      sirenOsc.type = "sawtooth";
+      sirenOsc.frequency.value = 880;
+      sirenOsc.connect(sirenCtx.destination);
+      sirenOsc.start();
+      log("Siren triggered.");
+      setTimeout(() => {
+        if (sirenOsc) { sirenOsc.stop(); sirenOsc = null; }
+      }, 6000);
+    }
+
+    function createPeerConnection(roomRef, isBeacon) {
+      pc = new RTCPeerConnection(rtcConfig);
+      const localCol = roomRef.collection(isBeacon ? "beaconCandidates" : "viewerCandidates");
+      const remoteCol = roomRef.collection(isBeacon ? "viewerCandidates" : "beaconCandidates");
+
+      pc.onicecandidate = (e) => {
+        if (e.candidate) localCol.add(e.candidate.toJSON());
+      };
+
+      pc.ontrack = (e) => {
+        const video = document.getElementById("remoteVideo");
+        video.srcObject = e.streams[0];
+        log("Remote media stream connected.");
+      };
+
+      unsubCandidates = remoteCol.onSnapshot((snap) => {
+        snap.docChanges().forEach(async (change) => {
+          if (change.type === "added") {
+            await pc.addIceCandidate(new RTCIceCandidate(change.doc.data()));
+          }
+        });
+      });
+    }
+
+    async function startBeacon(roomRef) {
+      await requestWakeLock();
+      localStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode },
+        audio: true
+      });
+      document.getElementById("remoteVideo").srcObject = localStream;
+      createPeerConnection(roomRef, true);
+      localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await roomRef.set({ offer: { type: offer.type, sdp: offer.sdp }, siren: false, updatedAt: Date.now() }, { merge: true });
+
+      if (navigator.geolocation) {
+        navigator.geolocation.watchPosition(async (pos) => {
+          const { latitude, longitude } = pos.coords;
+          marker.setLatLng([latitude, longitude]);
+          map.setView([latitude, longitude], 16);
+          document.getElementById("gpsText").textContent = `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+          await roomRef.set({ lat: latitude, lng: longitude, updatedAt: Date.now() }, { merge: true });
+        }, (err) => log("GPS error: " + err.message), { enableHighAccuracy: true });
+      }
+
+      updateBattery(roomRef);
+
+      unsubRoom = roomRef.onSnapshot(async (doc) => {
+        const data = doc.data();
+        if (!data) return;
+        if (data.answer && pc.currentRemoteDescription === null) {
+          await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
+          log("Viewer connected.");
+        }
+        if (data.siren) {
+          playSiren();
+          await roomRef.set({ siren: false }, { merge: true });
+        }
+      });
+    }
+
+    async function startViewer(roomRef) {
+      createPeerConnection(roomRef, false);
+      unsubRoom = roomRef.onSnapshot(async (doc) => {
+        const data = doc.data();
+        if (!data) return;
+        if (typeof data.lat === "number" && typeof data.lng === "number") {
+          marker.setLatLng([data.lat, data.lng]);
+          map.panTo([data.lat, data.lng]);
+          document.getElementById("gpsText").textContent = `${data.lat.toFixed(5)}, ${data.lng.toFixed(5)}`;
+        }
+        if (typeof data.battery === "number") {
+          document.getElementById("batteryText").textContent = `Battery: ${data.battery}%`;
+        }
+        if (data.offer && pc.currentRemoteDescription === null) {
+          await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          await roomRef.set({ answer: { type: answer.type, sdp: answer.sdp } }, { merge: true });
+          log("Answer sent to Beacon.");
+        }
+      });
+    }
+
+    function stopSession() {
+      if (unsubRoom) unsubRoom();
+      if (unsubCandidates) unsubCandidates();
+      if (pc) { pc.close(); pc = null; }
+      if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
+      if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+      setBadge("Stopped", false);
+      log("Session stopped.");
+    }
+
+    document.getElementById("genRoomBtn").onclick = () => {
+      document.getElementById("roomInput").value = String(Math.floor(100000 + Math.random() * 900000));
+    };
+
+    document.getElementById("startBtn").onclick = async () => {
+      if (!initFirebase()) return;
+      const roomId = document.getElementById("roomInput").value.trim();
+      if (!/^\d{6}$/.test(roomId)) {
+        log("Enter a valid 6-digit Room ID.");
+        return;
+      }
+      stopSession();
+      const roomRef = db.collection("rooms").doc(roomId);
+      const mode = document.getElementById("modeSelect").value;
+      setBadge(`Live (${mode})`, true);
+      if (mode === "beacon") await startBeacon(roomRef);
+      else await startViewer(roomRef);
+    };
+
+    document.getElementById("stopBtn").onclick = stopSession;
+
+    document.getElementById("blackoutBtn").onclick = () => {
+      document.getElementById("blackoutOverlay").classList.remove("hidden");
+    };
+    document.getElementById("exitBlackoutBtn").onclick = () => {
+      document.getElementById("blackoutOverlay").classList.add("hidden");
+    };
+
+    document.getElementById("switchCamBtn").onclick = async () => {
+      facingMode = facingMode === "environment" ? "user" : "environment";
+      log("Camera mode set to: " + facingMode + ". Restart Beacon to apply.");
+    };
+
+    document.getElementById("sirenBtn").onclick = async () => {
+      if (!db) return;
+      const roomId = document.getElementById("roomInput").value.trim();
+      if (/^\d{6}$/.test(roomId)) {
+        await db.collection("rooms").doc(roomId).set({ siren: true }, { merge: true });
+        log("Siren command sent.");
+      }
+    };
+
+    initMap();
+    initFirebase();
+  </script>
+</body>
+</html>
