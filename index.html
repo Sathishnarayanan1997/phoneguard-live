@@ -33,22 +33,24 @@
       <div>
         <label class="block text-xs text-slate-400 mb-1">Mode</label>
         <select id="modeSelect" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm">
-          <option value="viewer" selected>Viewer Mode (Manual Select)</option>
+          <option value="viewer" selected>Viewer Mode (Main Phone)</option>
           <option value="beacon">Beacon Mode (Spare Phone)</option>
         </select>
       </div>
       <div>
         <label class="block text-xs text-slate-400 mb-1">Permanent 6-Digit Room ID</label>
-        <div class="flex gap-2">
-          <input id="roomInput" type="text" maxlength="6" readonly class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono tracking-widest text-emerald-300" />
-         <button id="copyBeaconLinkBtn" type="button" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs whitespace-nowrap border border-slate-700">
-  Copy Beacon Link
-</button>
+        <div class="flex flex-wrap gap-2">
+          <input id="roomInput" type="text" maxlength="6" readonly class="flex-1 min-w-[110px] rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono tracking-widest text-emerald-300" />
+          <button id="copyLinkBtn" type="button" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs whitespace-nowrap border border-slate-700">
+            Copy Viewer Link
+          </button>
+          <button id="copyBeaconLinkBtn" type="button" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs whitespace-nowrap border border-slate-700">
+            Copy Beacon Link
+          </button>
         </div>
       </div>
     </section>
 
-    <!-- Viewer Manual Controls -->
     <section id="viewerControls" class="bg-slate-900/80 border border-slate-800 p-4 rounded-xl space-y-3">
       <div class="text-xs font-semibold text-slate-300">Viewer Controls (Select what you want to check)</div>
       <div class="flex flex-wrap gap-3 text-xs">
@@ -75,7 +77,6 @@
       </div>
     </section>
 
-    <!-- Beacon Manual Controls (hidden unless Beacon Mode selected) -->
     <section id="beaconControls" class="hidden bg-slate-900/80 border border-slate-800 p-4 rounded-xl space-y-3">
       <div class="text-xs font-semibold text-slate-300">Beacon Controls (Spare Phone Only)</div>
       <div class="flex flex-wrap gap-3 text-xs">
@@ -92,6 +93,9 @@
       <div class="flex flex-wrap gap-2">
         <button id="startBeaconBtn" type="button" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold">
           Start Beacon
+        </button>
+        <button id="stopBeaconBtn" type="button" class="px-4 py-2 rounded-lg bg-rose-700 hover:bg-rose-600 text-xs font-semibold">
+          Stop Beacon
         </button>
         <button id="blackoutBtn" type="button" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs">
           Blackout Mode
@@ -205,6 +209,14 @@
       if (pc) { pc.close(); pc = null; }
       if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
       if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+      if (sirenOsc) {
+        try { sirenOsc.stop(); } catch (_) {}
+        sirenOsc = null;
+      }
+      if (sirenCtx) {
+        try { sirenCtx.close(); } catch (_) {}
+        sirenCtx = null;
+      }
       const video = document.getElementById("remoteVideo");
       video.srcObject = null;
       setBadge("Standby", false);
@@ -215,6 +227,23 @@
       const video = document.getElementById("remoteVideo");
       mediaCard.classList.toggle("hidden", !showMedia);
       video.muted = mutedAudio;
+    }
+
+    function playSiren() {
+      if (sirenOsc) return;
+      sirenCtx = new (window.AudioContext || window.webkitAudioContext)();
+      sirenOsc = sirenCtx.createOscillator();
+      sirenOsc.type = "sawtooth";
+      sirenOsc.frequency.value = 880;
+      sirenOsc.connect(sirenCtx.destination);
+      sirenOsc.start();
+      log("Siren triggered.");
+      setTimeout(() => {
+        if (sirenOsc) {
+          try { sirenOsc.stop(); } catch (_) {}
+          sirenOsc = null;
+        }
+      }, 6000);
     }
 
     function createPeerConnection(roomRef, isBeacon) {
@@ -235,7 +264,7 @@
 
       unsubCandidates = remoteCol.onSnapshot((snap) => {
         snap.docChanges().forEach(async (change) => {
-          if (change.type === "added") {
+          if (change.type === "added" && pc) {
             await pc.addIceCandidate(new RTCIceCandidate(change.doc.data()));
           }
         });
@@ -297,13 +326,7 @@
           log("Viewer connected.");
         }
         if (data.siren) {
-          const ctx = new (window.AudioContext || window.webkitAudioContext)();
-          const osc = ctx.createOscillator();
-          osc.type = "sawtooth";
-          osc.frequency.value = 880;
-          osc.connect(ctx.destination);
-          osc.start();
-          setTimeout(() => osc.stop(), 6000);
+          playSiren();
           await roomRef.set({ siren: false }, { merge: true });
         }
       });
@@ -368,34 +391,51 @@
       log(`Switched to ${mode} mode. No auto-stream on load.`);
     }
 
+    const copyViewerLink = () => {
+      const id = document.getElementById("roomInput").value.trim();
+      const url = `${window.location.origin}${window.location.pathname}?mode=viewer&id=${encodeURIComponent(id)}`;
+      navigator.clipboard?.writeText(url);
+      alert("Viewer link copied:\n" + url);
+    };
+
+    const copyBeaconLink = () => {
+      const id = document.getElementById("roomInput").value.trim();
+      const url = `${window.location.origin}${window.location.pathname}?mode=beacon&id=${encodeURIComponent(id)}`;
+      navigator.clipboard?.writeText(url);
+      alert("Beacon link copied:\n" + url);
+    };
+
     document.getElementById("modeSelect").addEventListener("change", updateModeUI);
-    document.getElementById("connectViewerBtn").onclick = connectViewerManual;
-    document.getElementById("disconnectBtn").onclick = () => {
+    document.getElementById("connectViewerBtn").addEventListener("click", connectViewerManual);
+    document.getElementById("disconnectBtn").addEventListener("click", () => {
       stopSession();
       applyMediaVisibility(false, true);
       log("Disconnected.");
-    };
-    document.getElementById("startBeaconBtn").onclick = startBeaconManual;
-    document.getElementById("switchCamBtn").onclick = () => {
+    });
+    document.getElementById("startBeaconBtn").addEventListener("click", startBeaconManual);
+    document.getElementById("stopBeaconBtn").addEventListener("click", () => {
+      stopSession();
+      applyMediaVisibility(false, true);
+      log("Beacon stopped.");
+    });
+    document.getElementById("switchCamBtn").addEventListener("click", () => {
       facingMode = facingMode === "environment" ? "user" : "environment";
       log("Camera set to " + facingMode + ". Tap Start Beacon to apply.");
-    };
-    document.getElementById("blackoutBtn").onclick = () => document.getElementById("blackoutOverlay").classList.remove("hidden");
-    document.getElementById("exitBlackoutBtn").onclick = () => document.getElementById("blackoutOverlay").classList.add("hidden");
-
-    document.getElementById("sirenBtn").onclick = async () => {
+    });
+    document.getElementById("blackoutBtn").addEventListener("click", () => {
+      document.getElementById("blackoutOverlay").classList.remove("hidden");
+    });
+    document.getElementById("exitBlackoutBtn").addEventListener("click", () => {
+      document.getElementById("blackoutOverlay").classList.add("hidden");
+    });
+    document.getElementById("sirenBtn").addEventListener("click", async () => {
       initFirebase();
       const roomId = document.getElementById("roomInput").value.trim();
       await db.collection("rooms").doc(roomId).set({ siren: true }, { merge: true });
       log("Siren command sent.");
-    };
-
-    document.getElementById("copyLinkBtn").onclick = () => {
-      const id = document.getElementById("roomInput").value.trim();
-      const viewerUrl = `${window.location.origin}${window.location.pathname}?mode=viewer&id=${encodeURIComponent(id)}`;
-      navigator.clipboard?.writeText(viewerUrl);
-      alert("Viewer link copied:\n" + viewerUrl);
-    };
+    });
+    document.getElementById("copyLinkBtn").addEventListener("click", copyViewerLink);
+    document.getElementById("copyBeaconLinkBtn").addEventListener("click", copyBeaconLink);
 
     // Init without auto-starting camera/mic
     const params = new URLSearchParams(window.location.search);
